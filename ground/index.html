@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>MuffinX 소셜 그라운드</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#08090c">
+<meta name="description" content="틈날 때, 한 판. 친구들이 모이는 소셜 그라운드.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MuffinX">
+<meta property="og:title" content="MuffinX 소셜 그라운드">
+<meta property="og:description" content="틈날 때, 한 판.">
+<meta property="og:image" content="https://muffin.tarte.eat/ground/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://muffin.tarte.eat/ground/">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <script type="module" crossorigin src="../assets/ground-CkICPJlS.js"></script>
+  <link rel="modulepreload" crossorigin href="../assets/auth-N91TMwaG.js">
+  <link rel="stylesheet" crossorigin href="../assets/ground-Cy2sxPcU.css">
+</head>
+<body>
+<div id="wipe" aria-hidden="true"></div>
+<canvas id="stage" aria-hidden="true"></canvas>
+<header>
+  <a class="logo" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#a6e43c"/><g fill="#13200a"><circle cx="10" cy="14" r="4.4"/><circle cx="16" cy="11" r="5.4"/><circle cx="22" cy="14" r="4.4"/><rect x="5.6" y="13.4" width="20.8" height="4.8" rx="2.4"/><path d="M8.4 19.6h15.2l-1.8 6.8a2 2 0 0 1-1.9 1.5h-7.8a2 2 0 0 1-1.9-1.5z"/></g></svg><span>MuffinX</span></a>
+  <nav><button id="pause" aria-label="자동 재생 멈추기" aria-pressed="false"><i></i></button><a href="../#/">로그인</a></nav>
+</header>
+<div id="bar" aria-hidden="true"></div>
+<main id="top">
+  <section class="s0" style="--h:200"><div class="pin"><div class="txt">
+    <h1><span data-w>틈날 때,</span><span data-w>한 판.</span></h1>
+    <p data-w>친구들이 모이는 소셜 그라운드</p>
+  </div></div></section>
+  <section class="s1" style="--h:320"><div class="pin"><div class="txt">
+    <h2><span data-w>어디로</span><span data-w>튈지 몰라.</span></h2>
+    <p data-w>핀 하나 맞을 때마다 달라져요.</p>
+  </div></div></section>
+  <section class="s2" style="--h:320"><div class="pin"><div class="txt">
+    <h2><span data-w id="mult">1.00×</span></h2>
+    <p data-w>어디서 멈출지는 내가 정해요.</p>
+  </div></div></section>
+  <section class="s3" style="--h:340"><div class="pin"><div class="txt">
+    <h2><span data-w>한 칸만</span><span data-w>더?</span></h2>
+    <p data-w>이런 게임이 열아홉 가지.</p>
+  </div></div></section>
+  <section class="s4" style="--h:340"><div class="pin"><div class="txt">
+    <h2><span data-w>마음에 들면</span><span data-w>내 거.</span></h2>
+    <p data-w>모양도 배경도 무늬도 다른 118개 컬렉션.</p>
+  </div></div></section>
+  <section class="s5" style="--h:320"><div class="pin"><div class="txt">
+    <h2><span data-w>이름 위에</span><span data-w>한 줄.</span></h2>
+    <p data-w>칭호 쉰아홉 개. 얻으면 평생 내 거예요.</p>
+  </div></div></section>
+  <section class="s6" style="--h:210"><div class="pin"><div class="txt">
+    <h2><span data-w>이제</span><span data-w>네 차례.</span></h2>
+    <button id="go">시작하기</button>
+    <p data-w>가입 양식 없이 바로 들어가요.</p>
+  </div></div></section>
+</main>
+<button id="mini" class="on home">시작하기</button>
+<div id="tip" aria-hidden="true"><span class="t">꾹 누르면 빨라져요</span><span class="m">스크롤하면 빨라져요</span></div>
+<div id="note" role="status" hidden></div>
+<script>
+document.querySelector('#mini').addEventListener('click', function () { if (!this.dataset.live) { window.tapped = true; this.textContent = '들어가는 중…'; } });
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# 검색에는 안 나오게, 메신저 링크 미리보기만 허용
+User-agent: kakaotalk-scrap
+Allow: /
+
+User-agent: Discordbot
+Allow: /
+
+User-agent: facebookexternalhit
+Allow: /
+
+User-agent: Twitterbot
+Allow: /
+
+User-agent: TelegramBot
+Allow: /
+
+User-agent: Slackbot-LinkExpanding
+Allow: /
+
+User-agent: *
+Disallow: /

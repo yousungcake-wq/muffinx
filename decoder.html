@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>MuffinX 기록 열기</title>
+<!--
+  MuffinX 기록 열기 (기록 v3 · 1.11.0 부터). 이 파일 하나로 동작하고, 아무 데도 접속하지 않는다.
+  - 새 열쇠 만들기: P-256 열쇠 쌍을 만들고, 여는 열쇠(개인 키)는 내 비밀번호로 잠가 파일로 저장한다. 공개 열쇠만 앱에 넣는다.
+  - 기록 열기: 열쇠 파일 + 비밀번호로 개인 키를 풀고, 기록(.txt · 한 줄 = 조각 하나)을 복호화해 보여 준다.
+  봉인 형식은 src/records/seal.ts, 조각 형식은 src/records/upload.ts · collect.ts 와 같다.
+
+  읽는 법 (여러 기기):
+  - 조각은 기기(d) × 계정(u)마다 1, 2, 3 … 번호(n)와 앞 조각 해시(p)로 이어진다 → 빠지거나 갈라진 조각을 찾는다.
+  - 상태(s)는 바뀐 칸만 들어 있다 → 기기마다 순서대로 칸을 덮어써서 그 기기의 상태를 다시 만든다.
+  - 지갑 · 게임은 서버에 있는 계정 하나의 것 → 모든 기기 상태 중 가장 최근 것이 지금 상태. 기기마다 다르게 보이는 건 찍은 시각 차이.
+  - 게임 · 보상 · 선물 내역은 번호(id)로 모든 기기의 것을 합친다. 피드 학습은 1.10.1부터 계정으로 맞춰진다.
+-->
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --card2:#0b0f14; --line:#2a313c; --text:#e6edf3; --muted:#8b949e; --acc:#b7f34a; --bad:#f87171; --warn:#fcd34d; --ok:#86efac; --info:#93c5fd; }
+  * { box-sizing: border-box; }
+  body { margin:0; background: radial-gradient(1200px 500px at 50% -200px, #1b2433, var(--bg)); background-color: var(--bg); color:var(--text); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 14px 80px; }
+  h1 { font-size: 22px; margin: 0 0 14px; letter-spacing: -.2px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  h3 { font-size: 14.5px; margin: 20px 0 8px; }
+  h4 { font-size: 13.5px; margin: 14px 0 6px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+  .muted { color:var(--muted); } .small { font-size: 13px; } .sub { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  .err { color:var(--bad); } .ok { color:var(--ok); } .warn { color: var(--warn); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin: 8px 0; }
+  input[type=password], input[type=text], input[type=search], textarea { background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit; flex:1; min-width: 180px; }
+  textarea { width:100%; min-height: 80px; font: 12px/1.4 ui-monospace, monospace; }
+  button { background:var(--acc); color:#0b0f14; border:0; border-radius:10px; padding:10px 16px; font:inherit; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  code.key { display:block; word-break:break-all; background:var(--card2); border:1px solid var(--line); border-radius:10px; padding:10px; font-size:12px; }
+  label.chk { display:flex; gap:6px; align-items:center; }
+  .bar { height: 6px; background: var(--card2); border-radius: 99px; overflow: hidden; margin-top: 8px; } .bar i { display:block; height: 100%; background: var(--acc); width: 0; transition: width .2s; }
+  .acct-head { display:flex; align-items:center; gap:12px; flex-wrap: wrap; }
+  .av { width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #a3e635, #22c55e); color:#0b0f14; display:flex; align-items:center; justify-content:center; font-weight: 800; font-size: 19px; flex: none; }
+  .acct-head h2 { margin: 0; }
+  .pill { display:inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; vertical-align: middle; margin-left: 6px; }
+  .pill.ok { background:#14301a; color:var(--ok); } .pill.warn { background:#3a2e0b; color:var(--warn); } .pill.bad { background:#3a1414; color:#fca5a5; }
+  .devices { display:grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 14px 0 6px; }
+  .dev { text-align:left; background: var(--card2); color: var(--text); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 12px; padding: 10px 12px; font-weight: 500; cursor: pointer; display:flex; flex-direction: column; gap: 2px; }
+  .dev:hover { border-color: var(--c); }
+  .dev.on { background: color-mix(in srgb, var(--c) 14%, var(--card2)); border-color: var(--c); }
+  .dev.off { opacity: .45; }
+  .dev .t { display:flex; align-items:center; gap: 7px; font-weight: 700; }
+  .dev .s { font-size: 12.5px; color: var(--muted); }
+  .dev.all { --c: var(--acc); justify-content: center; }
+  .dl { display:inline-flex; align-items:center; justify-content:center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 7px; font-size: 12px; font-weight: 800; color: #0b0f14; background: var(--c); }
+  .dtag { display:inline-flex; align-items:center; justify-content:center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px; font-size: 11.5px; font-weight: 800; color: #0b0f14; background: var(--c); margin-right: 2px; }
+  .filterline { font-size: 12.5px; color: var(--muted); margin: 2px 0 8px; }
+  .filterline b { color: var(--text); }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; position: sticky; top: 0; z-index: 3; background: var(--card); padding: 10px 0; margin: 6px 0 12px; border-bottom: 1px solid var(--line); }
+  .tabs button { background:transparent; color:var(--muted); border:1px solid var(--line); padding:6px 13px; font-weight:600; border-radius: 999px; }
+  .tabs button.on { color:#0b0f14; background:var(--acc); border-color:var(--acc); }
+  .chips { display:flex; gap:6px; flex-wrap: wrap; margin: 6px 0; align-items: center; }
+  .chips button { font-size: 12.5px; padding: 5px 11px; border-radius: 999px; background: #1c2430; color: #c9d1d9; border: 1px solid #2b3540; font-weight: 600; }
+  .chips button.on { background: #e6edf3; color: #0b0f14; border-color: #e6edf3; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px; }
+  .stat { background:var(--card2); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .stat b { display:block; font-size: 17px; margin-top: 2px; }
+  .stat.hot { border-color: #3b4b1a; background: linear-gradient(180deg, #141c0b, var(--card2)); }
+  table { width:100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { color:var(--muted); font-weight:600; position: sticky; top: 0; background: var(--card); z-index: 1; }
+  td.t { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  td.k { white-space: nowrap; font-weight: 600; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td a { color: #7dd3fc; word-break: break-all; }
+  tr:hover td { background: rgba(255,255,255,.02); }
+  tr.day td { background: #10151c; color: var(--acc); font-weight: 700; font-size: 12.5px; padding-top: 10px; }
+  .scroll { max-height: 72vh; overflow: auto; border-radius: 10px; }
+  .scroll.short { max-height: 340px; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin:0; }
+  .kind { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background:#1f2733; color:#c9d1d9; white-space: nowrap; }
+  .kind.feed { background:#132640; color:#93c5fd; } .kind.like { background:#3b1230; color:#f9a8d4; } .kind.save { background:#2d2410; color:#fcd34d; }
+  .kind.web { background:#0f2f24; color:#6ee7b7; } .kind.app { background:#1d1a3a; color:#c4b5fd; } .kind.bad { background:#2a1515; color:#fca5a5; } .kind.game { background:#2a1f10; color:#fdba74; }
+  .post { margin-top: 2px; color: #c9d1d9; }
+  .more { margin: 10px auto 0; display:block; }
+  .checks { display:flex; flex-direction: column; gap: 8px; }
+  .ck { display:flex; gap: 10px; align-items:flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background:var(--card2); }
+  .ck .ic { font-weight: 800; width: 18px; text-align:center; flex: none; }
+  .ck.ok .ic { color:var(--ok); } .ck.warn { border-color:#4a3b10; } .ck.warn .ic { color:var(--warn); } .ck.bad { border-color:#4a1a1a; } .ck.bad .ic { color:var(--bad); } .ck.info .ic { color:var(--info); }
+  .ck .sub { margin-top: 3px; line-height: 1.55; }
+  .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+  .usage { display:flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--card2); min-width: 40px; }
+  .usage i { display:block; height: 100%; background: var(--c); }
+  .note { background: #10161f; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; color: var(--muted); margin: 6px 0 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MuffinX 기록 열기</h1>
+
+  <section class="card">
+    <h2>1. 열쇠</h2>
+    <div id="keyState" class="muted small">열쇠가 없어요.</div>
+    <div class="row">
+      <input type="file" id="keyFile" accept=".txt,text/plain" hidden />
+      <button class="ghost" type="button" id="keyPick">열쇠 파일 불러오기</button>
+      <button class="ghost" type="button" id="newKeyBtn">새 열쇠 만들기</button>
+      <button class="ghost" type="button" id="forgetBtn" hidden>이 브라우저에서 열쇠 지우기</button>
+    </div>
+    <div id="newKey" hidden>
+      <p class="small muted">비밀번호는 어디에도 저장되지 않아요. 잊어버리면 기록을 열 수 없어요. 길게(12자 이상) 만드세요.</p>
+      <div class="row"><input type="password" id="np1" placeholder="비밀번호" autocomplete="new-password" /></div>
+      <div class="row"><input type="password" id="np2" placeholder="비밀번호 확인" autocomplete="new-password" /></div>
+      <div class="row"><button type="button" id="makeBtn">만들기</button><span id="makeMsg" class="small"></span></div>
+    </div>
+    <div id="pubBox" hidden>
+      <p class="small">공개 열쇠 (앱에 넣는 값 · 남에게 보여도 안전해요)</p>
+      <code class="key" id="pubKey"></code>
+      <div class="row"><button class="ghost" type="button" id="copyPub">복사</button></div>
+    </div>
+    <label class="chk small muted"><input type="checkbox" id="remember" /> 이 브라우저에 열쇠 파일 기억하기 (비밀번호는 기억하지 않아요)</label>
+  </section>
+
+  <section class="card">
+    <h2>2. 기록 열기</h2>
+    <div class="row"><input type="password" id="pass" placeholder="열쇠 비밀번호" autocomplete="current-password" /></div>
+    <div class="row">
+      <input type="file" id="logFiles" accept=".txt,text/plain" multiple hidden />
+      <button class="ghost" type="button" id="logPick">기록 파일 고르기 (.txt, 여러 개 가능)</button>
+      <span id="fileNames" class="small muted"></span>
+    </div>
+    <textarea id="paste" placeholder="또는 기록 내용을 여기에 붙여넣기"></textarea>
+    <div class="row"><button type="button" id="openBtn">열기</button><span id="openMsg" class="small"></span></div>
+    <div class="bar" id="bar" hidden><i></i></div>
+  </section>
+
+  <div id="out"></div>
+</main>
+
+<script>
+'use strict';
+const C = crypto.subtle;
+const te = new TextEncoder();
+const td = new TextDecoder();
+const KEY_MAGIC = 'MUFFINX-KEY-1';
+const INFO = 'muffinx-log-v1';
+const PBKDF2_ITER = 600000;
+const STORE = 'muffinx-decoder-key';
+const $ = (id) => document.getElementById(id);
+
+const toB64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (s) => { const b = atob(s.replace(/\s+/g, '')); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+if (!window.isSecureContext || !C) document.body.innerHTML = '<main><p class="err">이 브라우저에서는 암호 기능을 쓸 수 없어요. 최신 Chrome/Edge/Safari/Firefox 에서 https 주소로 열어 주세요.</p></main>';
+
+// ═══ 열쇠 ═══════════════════════════════════════════════════
+let keyText = null, privKey = null, privFor = null;
+
+function parseKey(text) {
+  const lines = text.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines[0] !== KEY_MAGIC) throw new Error('열쇠 파일이 아니에요.');
+  const pub = (lines.find((l) => l.startsWith('PUBLIC ')) || '').slice(7);
+  const sealed = lines.slice(1).filter((l) => !l.startsWith('PUBLIC ') && !l.startsWith('#')).join('');
+  if (!pub || !sealed) throw new Error('열쇠 파일이 손상됐어요.');
+  return { pub, sealed: fromB64(sealed) };
+}
+async function passKey(pass, salt, usage) {
+  const base = await C.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return C.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITER }, base, { name: 'AES-GCM', length: 256 }, false, [usage]);
+}
+function setKey(text, fromStore) {
+  const k = parseKey(text);
+  keyText = text; privKey = null;
+  $('keyState').innerHTML = '<span class="ok">열쇠 준비됨</span>' + (fromStore ? ' · 이 브라우저에 기억된 열쇠' : '');
+  $('pubKey').textContent = k.pub; $('pubBox').hidden = false;
+  $('forgetBtn').hidden = !localStorage.getItem(STORE);
+  if ($('remember').checked) { localStorage.setItem(STORE, text); $('forgetBtn').hidden = false; }
+}
+function download(name, text, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+$('keyPick').onclick = () => $('keyFile').click();
+$('logPick').onclick = () => $('logFiles').click();
+$('newKeyBtn').onclick = () => {
+  if (keyText && !confirm('이미 열쇠가 있어요. 새로 만들면 예전 열쇠로 잠긴 기록은 예전 열쇠로만 열 수 있어요. 계속할까요?')) return;
+  $('newKey').hidden = !$('newKey').hidden;
+};
+$('makeBtn').onclick = async () => {
+  const a = $('np1').value, b = $('np2').value, msg = $('makeMsg');
+  msg.className = 'small err';
+  if (a.length < 12) return (msg.textContent = '12자 이상으로 만들어 주세요.');
+  if (a !== b) return (msg.textContent = '두 비밀번호가 달라요.');
+  msg.className = 'small muted'; msg.textContent = '만드는 중…'; $('makeBtn').disabled = true;
+  try {
+    const pair = await C.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const pub = new Uint8Array(await C.exportKey('raw', pair.publicKey));
+    const pkcs8 = new Uint8Array(await C.exportKey('pkcs8', pair.privateKey));
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const k = await passKey(a, salt, 'encrypt');
+    const ct = new Uint8Array(await C.encrypt({ name: 'AES-GCM', iv, additionalData: pub }, k, pkcs8));
+    pkcs8.fill(0);
+    const blob = new Uint8Array(salt.length + iv.length + ct.length);
+    blob.set(salt, 0); blob.set(iv, 16); blob.set(ct, 28);
+    const text = `${KEY_MAGIC}\n# MuffinX 기록 열쇠. 비밀번호와 함께 있어야 열려요. 다른 사람에게 주지 마세요.\nPUBLIC ${toB64(pub)}\n${toB64(blob).replace(/.{1,76}/g, '$&\n')}`;
+    download('muffinx-private-key.txt', text);
+    setKey(text, false);
+    $('np1').value = $('np2').value = ''; $('newKey').hidden = true; msg.textContent = '';
+    $('keyState').innerHTML = '<span class="ok">새 열쇠를 만들고 muffinx-private-key.txt 로 저장했어요.</span> 파일을 안전한 곳에 백업하고, 아래 공개 열쇠를 앱에 넣으세요.';
+  } catch (e) { msg.className = 'small err'; msg.textContent = '실패: ' + e.message; }
+  $('makeBtn').disabled = false;
+};
+$('keyFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { setKey(await f.text(), false); } catch (err) { $('keyState').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }
+  e.target.value = '';
+};
+$('remember').onchange = () => {
+  if ($('remember').checked && keyText) { localStorage.setItem(STORE, keyText); $('forgetBtn').hidden = false; }
+  if (!$('remember').checked) { localStorage.removeItem(STORE); $('forgetBtn').hidden = true; }
+};
+$('forgetBtn').onclick = () => { localStorage.removeItem(STORE); $('remember').checked = false; $('forgetBtn').hidden = true; };
+$('copyPub').onclick = () => navigator.clipboard?.writeText($('pubKey').textContent).then(() => ($('copyPub').textContent = '복사됨'));
+try { const saved = localStorage.getItem(STORE); if (saved) { $('remember').checked = true; setKey(saved, true); } } catch {}
+
+async function unlock(pass) {
+  if (!keyText) throw new Error('먼저 열쇠 파일을 불러오세요.');
+  if (privKey && privFor === keyText + '\0' + pass) return privKey;
+  const { pub, sealed } = parseKey(keyText);
+  const k = await passKey(pass, sealed.slice(0, 16), 'decrypt');
+  let pkcs8;
+  try { pkcs8 = await C.decrypt({ name: 'AES-GCM', iv: sealed.slice(16, 28), additionalData: fromB64(pub) }, k, sealed.slice(28)); }
+  catch { throw new Error('열쇠 비밀번호가 맞지 않아요.'); }
+  privKey = await C.importKey('pkcs8', pkcs8, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  privFor = keyText + '\0' + pass;
+  return privKey;
+}
+
+// ═══ 봉인 풀기 ═══════════════════════════════════════════════
+async function gunzip(u8) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('이 브라우저는 압축 해제를 지원하지 않아요.');
+  const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+async function openSeal(text, priv) {
+  let raw;
+  try { raw = fromB64(text.replace(/[^A-Za-z0-9+/=]/g, '')); } catch { throw new Error('기록 줄이 아니에요.'); }
+  if (raw.length < 64 + 12 + 16 + 5) throw new Error('기록 줄이 아니에요.');
+  const head = raw.slice(0, 64), iv = raw.slice(64, 76), ct = raw.slice(76);
+  const ephRaw = new Uint8Array(65); ephRaw[0] = 4; ephRaw.set(head, 1);
+  let key;
+  try {
+    const eph = await C.importKey('raw', ephRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const shared = await C.deriveBits({ name: 'ECDH', public: eph }, priv, 256);
+    const hk = await C.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+    key = await C.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: ephRaw, info: te.encode(INFO) }, hk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  } catch { throw new Error('기록 줄이 아니거나 손상됐어요.'); }
+  let inner;
+  try { inner = new Uint8Array(await C.decrypt({ name: 'AES-GCM', iv, additionalData: head }, key, ct)); }
+  catch { throw new Error('이 열쇠로 잠긴 기록이 아니거나 손상됐어요.'); }
+  const len = new DataView(inner.buffer).getUint32(1);
+  let body = inner.slice(5, 5 + len);
+  if (inner[0] === 1) body = await gunzip(body);
+  return JSON.parse(td.decode(body));
+}
+async function chainHash(line) {
+  const h = new Uint8Array(await C.digest('SHA-256', te.encode(line.replace(/\s+/g, ''))));
+  return Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+/** 파일 → 줄(봉인 하나씩). 76자 줄바꿈된 통째 봉인도 하나로 */
+function units(text) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  if (lines.length > 1 && lines.every((l) => l.length <= 76)) return [lines.join('')];
+  return lines;
+}
+/** 여러 줄을 동시에 (8개씩) 풀기 */
+async function openAll(items, priv, onStep) {
+  const jobs = [];
+  for (const it of items) units(it.text).forEach((u, i, all) => jobs.push({ file: it.name, line: all.length > 1 ? i + 1 : 0, text: u }));
+  const out = [], errs = [];
+  let next = 0, doneN = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const j = jobs[next++];
+      try { out.push({ file: j.file, line: j.line, hash: await chainHash(j.text), size: j.text.length, c: await openSeal(j.text, priv) }); }
+      catch (e) { errs.push(`${j.file}${j.line ? ' ' + j.line + '번째 줄' : ''}: ${e.message}`); }
+      onStep(++doneN, jobs.length);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return { out, errs, total: jobs.length };
+}
+
+// ═══ 공통 ═══════════════════════════════════════════════════
+const KST = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const KSTD = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
+const KSTY = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const when = (t) => (t ? KST.format(new Date(t)) : '');
+const whenY = (t) => (t ? KSTY.format(new Date(t)) : '');
+const dayOf = (t) => KSTD.format(new Date(t));
+const dayKey = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 10);
+const ago = (t, now = Date.now()) => { const m = Math.round((now - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : m < 2880 ? `${Math.round(m / 60)}시간` : `${Math.round(m / 1440)}일`; };
+const dur = (sec) => { sec = Math.round(sec || 0); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60); return h ? `${h}시간 ${m}분` : m ? `${m}분` : `${sec}초`; };
+const num = (n, d = 2) => (typeof n === 'number' ? n.toLocaleString('ko-KR', { maximumFractionDigits: d }) : '-');
+const usd = (n) => (typeof n === 'number' ? n.toFixed(2) : '-');
+const signed = (n) => (typeof n === 'number' ? (n >= 0 ? '+' : '') + n.toFixed(2) : '-');
+const link = (u, label) => (u ? `<a href="${esc(u)}" target="_blank" rel="noreferrer noopener">${esc(label || u)}</a>` : '');
+const postUrl = (uri) => { const m = String(uri || '').match(/^at:\/\/([^/]+)\/[^/]+\/(.+)$/); return m ? `https://bsky.app/profile/${m[1]}/post/${m[2]}` : ''; };
+const verLt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+const TEMP = /^muffin\d{5}$/;
+const isTemp = (u) => TEMP.test(u || '');
+const COLORS = ['#60a5fa', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#fb923c', '#22d3ee', '#f87171'];
+const SNAP_MAX = { bets: 500, ledger: 300, trades: 300 };
+const GAME_NAME = { yacht: 'Yacht', booster: 'Booster', gems: 'Gems', dig: 'Dig', blackjack: 'Blackjack', deadlock: 'DEADLOCK', dice: 'Dice', limbo: 'Limbo', mines: 'Mines', hilo: 'HiLo', plinko: 'Plinko', keno: 'Keno', crash: 'Crash', chicken: 'Chicken', moles: 'Moles', flip: 'Flip', viper: 'Viper', balloon: 'Balloon', slot: 'SLOT', binary: '바이너리' };
+const LEDGER_NAME = { attendance: '출석', box: '랜덤박스', migration: '이전', farm: '농장', moneybox: '저금통', watch: '영상 보너스', night: '야간 보너스', relic: '수집품', admin: '관리자', level: '레벨', invite: '초대', app: '앱 설치', welcome: '환영' };
+
+function uaInfo(ua = '') {
+  const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'ChromeOS' : /Mac OS X|Macintosh/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : '';
+  const model = (ua.match(/Android [\d.]+; (?:[a-z]{2}-[a-z]{2}; )?([^;)]+?)(?: Build|;|\))/i) || [])[1];
+  const br = /; wv\)/.test(ua) ? '' : /SamsungBrowser/.test(ua) ? 'Samsung 인터넷' : /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return { os, model: model && model !== 'K' && model !== 'wv' ? model.trim() : '', br };
+}
+
+// ═══ 사용 기록 종류 ═══════════════════════════════════════════
+const ACT = {
+  open: ['앱 열기', 'app'], show: ['돌아옴', 'app'], hide: ['백그라운드', 'app'], page: ['화면', 'app'], error: ['오류', 'bad'], export: ['기록 내보내기', 'app'], upload: ['출석 · 기록 올림', 'app'],
+  unit: ['금액 표기 변경', 'app'], notif: ['알림 설정 변경', 'app'], 'join-open': ['초대 링크 열기', 'app'], 'join-start': ['초대로 시작', 'app'], 'handle-ask': ['핸들 정하기 창', 'app'], 'handle-set': ['핸들 정함', 'app'],
+  web: ['방문', 'web'], video: ['영상 시작', 'web'], 'video-end': ['영상 끝', 'web'], 'peek-open': ['링크 창 열기', 'web'], 'peek-close': ['링크 창 닫기', 'web'], blocked: ['차단', 'bad'],
+  'feed-watch': ['피드 시청 시작', 'feed'], 'feed-stop': ['피드 시청 끝', 'feed'], 'feed-guest': ['피드 체험 모드', 'feed'], 'feed-guest-ask': ['체험 중 로그인 필요', 'feed'], 'feed-guest-login': ['체험 → Bluesky 로그인', 'feed'],
+  'bsky-login': ['Bluesky 로그인', 'feed'], 'bsky-like': ['좋아요', 'like'], 'bsky-unlike': ['좋아요 취소', 'feed'], 'bsky-repost': ['리포스트', 'like'], 'bsky-unrepost': ['리포스트 취소', 'feed'], 'bsky-quote': ['인용', 'like'],
+  'bsky-search': ['검색', 'feed'], 'bsky-open': ['글 열기', 'feed'], 'bsky-dwell': ['오래 읽음', 'feed'], 'bsky-view-profile': ['프로필 방문', 'feed'], 'bsky-player': ['영상 크게 보기', 'feed'], 'bsky-player-end': ['영상 크게 보기 끝', 'feed'], 'bsky-photo': ['사진 크게 보기', 'feed'],
+  'bsky-save': ['미디어 저장', 'save'], 'bsky-save-end': ['저장 끝', 'save'], 'bsky-save-again': ['다시 받기', 'save'], 'bsky-save-all': ['계정 미디어 전체 저장', 'save'],
+  'bsky-dismiss': ['관심 없음', 'bad'], 'bsky-undismiss': ['관심 없음 취소', 'feed'], 'bsky-less': ['계정 덜 보기', 'bad'], 'bsky-unless': ['덜 보기 풀기', 'feed'], 'bsky-follow': ['팔로우', 'like'], 'bsky-unfollow': ['언팔로우', 'feed'],
+  'bsky-dm': ['메시지', 'feed'], 'bsky-wipe': ['계정 정리', 'bad'], 'bsky-profile': ['프로필 변경', 'feed'], 'bsky-ad': ['광고 클릭', 'game'], 'box-ad': ['파산 상자 광고', 'app'], 'bsky-adult': ['성인 반응', 'feed'], 'bsky-adult-reset': ['성인 반응 초기화', 'feed'],
+  'bsky-learn-reset': ['학습 초기화', 'feed'], 'bsky-algo': ['알고리즘 설정 변경', 'feed'], 'rec-less': ['추천 알림 덜 보기', 'feed'],
+};
+const CATS = [['', '전체'], ['app', '앱'], ['feed', '피드'], ['save', '저장'], ['web', '브라우저 · 영상'], ['bad', '오류 · 차단']];
+const catOf = (k) => { const c = (ACT[k] || [])[1]; return c === 'like' || c === 'game' ? 'feed' : c || 'app'; };
+const kindTag = (k) => `<span class="kind ${(ACT[k] || [])[1] || ''}">${esc((ACT[k] || [k])[0])}</span>`;
+const postCell = (d) => `<b>@${esc(d.handle)}</b> ${link(d.url)}${d.text ? `<div class="post">${esc(d.text)}</div>` : ''}`;
+const secs = (s) => `${Math.floor((s || 0) / 60)}분 ${(s || 0) % 60}초`;
+
+function actDetail(a) {
+  const d = a.d || {};
+  switch (a.k) {
+    case 'page': return esc(d.p);
+    case 'open': return `v${esc(d.v)} · ${d.native ? '앱' : '웹'}${d.ua ? ` · ${esc(d.screen)}<div class="sub">기기 정보: ${esc(d.ua)}</div>` : ''}`;
+    case 'web': return `${esc(d.title)}${d.via ? ' <span class="sub">(피드 링크 창)</span>' : ''}<br>${link(d.url)}`;
+    case 'video': return `${esc(d.title)} <span class="sub">(${esc(d.mode)})</span><br>${link(d.url)}`;
+    case 'video-end': return `${esc(d.title)} · <b>${secs(d.sec)}</b><br>${link(d.url)}`;
+    case 'error': return `<span class="err">${esc(d.msg)}</span> <span class="sub">${esc(d.src)}${d.line ? ':' + d.line : ''}</span>`;
+    case 'bsky-login': return `<b>@${esc(d.handle)}</b> <span class="sub">${esc(d.did)}</span>`;
+    case 'bsky-like': case 'bsky-repost': case 'bsky-dismiss': case 'bsky-unlike': case 'bsky-unrepost': case 'bsky-undismiss': case 'bsky-open': return (d.local ? '<span class="sub">(체험 · 기기에만)</span> ' : '') + postCell(d);
+    case 'bsky-quote': return `<div class="post">${esc(d.mine)}</div><div class="sub">인용한 글</div>` + postCell(d);
+    case 'bsky-dwell': return `<b>@${esc(d.h)}</b> ${link(postUrl(d.u))}`;
+    case 'bsky-save': return `<b>${esc(d.title)}</b> · 파일 ${d.files ?? '?'}개 (사진 ${d.image ?? 0} · 영상 ${d.video ?? 0}${d.dup ? ' · 이미 받음 ' + d.dup : ''})${d.only ? ` · ${d.only}번째만` : ''}${d.url ? '<br>' + postCell(d) : ''}${d.media ? '<br>' + link(d.media) : ''}${d.all ? `<div class="sub">@${esc(d.all)} 계정 전체</div>` : ''}${d.file ? `<div class="sub">파일 ${link(d.file)}</div>` : ''}`;
+    case 'bsky-save-end': return saveResult(d);
+    case 'bsky-save-again': return `<b>${esc(d.title)}</b> · ${d.files}개 ${d.resume ? '(앱을 다시 켜서 이어 받기)' : '(다시 받기)'}`;
+    case 'bsky-save-all': return `<b>@${esc(d.handle)}</b> ${esc({ all: '전체', image: '사진', video: '영상' }[d.kinds] || '')}`;
+    case 'box-ad': return `<b>${esc(d.id)}</b> ${esc({ start: '보기 시작', end: '끝까지 봄', quit: '그만 봄', page: '새 페이지 광고 뜸', go: '버튼 눌러 이동', close: '페이지 광고 닫음' }[d.e] || d.e)}`;
+    case 'bsky-ad': return `<b>${esc(d.id)}</b> 광고${d.game ? ' → ' + esc(GAME_NAME[d.game] || d.game) : ''}`;
+    case 'bsky-player': return d.url ? postCell(d) : `영상 ${link(d.video)}`;
+    case 'bsky-player-end': return `<b>${secs(d.sec)}</b> 재생 ` + (d.url ? postCell(d) : '');
+    case 'bsky-photo': return (d.url ? postCell(d) : '') + `<div class="sub">사진 ${(d.i || 0) + 1} / ${d.n}</div>`;
+    case 'bsky-view-profile': return `<b>@${esc(d.handle)}</b> ${esc(d.name)} ${link('https://bsky.app/profile/' + d.handle)}`;
+    case 'bsky-less': case 'bsky-unless': return `${esc(d.name || '')} ${link('https://bsky.app/profile/' + d.did, d.did)}`;
+    case 'bsky-adult': return `${esc({ like: '좋아요', repost: '리포스트', save: '저장', open: '열기', view: '크게 보기', dismiss: '관심 없음', unlike: '좋아요 취소' }[d.e] || d.e)} <b>${d.w > 0 ? '+' : ''}${esc(d.w)}</b>`;
+    case 'bsky-algo': return Object.entries(d).map(([k, v]) => `<b>${esc(k)}</b> → ${esc(typeof v === 'object' ? JSON.stringify(v).slice(0, 200) : v)}`).join('<br>');
+    case 'feed-stop': return `<b>${secs(d.sec)}</b> 시청${d.posts !== undefined ? ` · 글 ${d.posts}개 봄 (성인 ${d.adult || 0})` : ''} <span class="sub">(${esc({ hide: '앱 내림', exit: '피드 나감' }[d.why] || d.why || '')})</span>`;
+    case 'bsky-search': return `<b>${esc(d.q)}</b>`;
+    case 'bsky-follow': case 'bsky-unfollow': return `<b>@${esc(d.handle || '')}</b> ${link('https://bsky.app/profile/' + (d.handle || d.did))}`;
+    case 'bsky-dm': return `<b>${d.mine ? '나 → @' + esc(d.with) : '@' + esc(d.from) + ' → 나'}</b> <span class="sub">${esc(whenY(Date.parse(d.sentAt)))}</span><div class="post">${esc(d.text)}</div>`;
+    case 'bsky-wipe': return `<b>${esc({ posts: '게시물', replies: '답글', likes: '좋아요', reposts: '리포스트' }[d.kind] || d.kind)}</b> ${d.deleted} / ${d.found}개 삭제${d.stopped ? ' (멈춤)' : ''}`;
+    case 'bsky-profile': return `이름 <b>${esc(d.displayName)}</b>${d.avatar ? ' · 사진' : ''}${d.banner ? ' · 배경' : ''}<div class="post">${esc(d.description)}</div>`;
+    case 'peek-open': return link(d.url);
+    case 'peek-close': return `${esc(d.title)} · <b>${secs(d.sec)}</b><br>${link(d.url)}`;
+    case 'blocked': return `${esc({ popup: '팝업', redirect: '링크 납치', app: '앱 실행', ad: '광고 페이지' }[d.kind] || d.kind)} ${link(d.url)}`;
+    case 'join-open': case 'join-start': return `<b>${esc(d.code)}</b>`;
+    case 'handle-ask': return esc({ time: '20분 사용', games: '30판', locked: '막힌 기능', invite: '초대', records: '기록 내보내기', app: '앱 설치', account: '계정 화면' }[d.why] || d.why);
+    case 'handle-set': return `@${esc(d.from)} → <b>@${esc(d.handle)}</b>`;
+    case 'rec-less': return `${esc(d.title)} ${link(postUrl(d.uri))}`;
+    case 'notif': return Object.entries(d).map(([k, v]) => `${esc({ attend: '출석', bsky: 'Bluesky', reply: '답글·멘션', like: '좋아요', follow: '팔로우', dm: '메시지', rec: '추천' }[k] || k)} ${v ? '켬' : '끔'}`).join(' · ');
+    case 'unit': return `${esc(d.from)} → <b>${esc(d.to)}</b>`;
+    case 'feed-guest-ask': return `<b>${esc(d.what)}</b>`;
+    case 'feed-guest-login': return `<b>@${esc(d.handle)}</b>`;
+    default: return Object.keys(d).length ? `<pre>${esc(JSON.stringify(d))}</pre>` : '';
+  }
+}
+function saveResult(d) {
+  const parts = [];
+  if (d.done) parts.push(`<span class="ok">받음 ${d.done}</span>`);
+  if (d.queued) parts.push(`<span class="ok">다운로드 관리자에 넣음 ${d.queued}</span>`);
+  if (d.dup) parts.push(`중복 ${d.dup}`);
+  if (d.fail) parts.push(`<span class="err">실패 ${d.fail}</span>`);
+  if (d.stop) parts.push(`<span class="warn">멈춤 ${d.stop}</span>`);
+  return `<b>${esc(d.title)}</b> · ${parts.join(' · ') || '받은 것 없음'}${d.again ? ' <span class="sub">(다시 받기)</span>' : ''}`;
+}
+
+// ═══ 합치기: 줄 → 사람 → 기기 ═══════════════════════════════════
+function group(opened) {
+  // 가계정 → 핸들 (핸들 정하기 기록 · 조각 사슬 · 한 파일에 진짜 이름이 하나뿐)
+  const alias = {};
+  for (const o of opened) for (const a of o.c.a || []) if (a.k === 'handle-set' && a.d && a.d.from && a.d.handle) alias[a.d.from] = a.d.handle;
+  const owner = new Map(opened.map((o) => [o.hash, o.c.u]));
+  for (const o of opened) if (o.c.p && owner.has(o.c.p) && owner.get(o.c.p) !== o.c.u) alias[owner.get(o.c.p)] = alias[owner.get(o.c.p)] || o.c.u;
+  const perFile = new Map();
+  for (const o of opened) (perFile.get(o.file) || perFile.set(o.file, new Set()).get(o.file)).add(o.c.u || '?');
+  for (const users of perFile.values()) { const real = [...users].filter((u) => !isTemp(u)); if (real.length === 1) for (const u of users) if (isTemp(u) && !alias[u]) alias[u] = real[0]; }
+  const resolve = (u) => { for (let i = 0; i < 6 && alias[u]; i++) u = alias[u]; return u; };
+  const by = new Map();
+  for (const o of opened) { const u = resolve(o.c.u || '?'); (by.get(u) || by.set(u, []).get(u)).push(o); }
+  return [...by].map(([user, list]) => build(user, list));
+}
+
+/** 한 사람: 기기마다 사슬 검사 · 상태 다시 만들기 · 내역 합치기 */
+function build(user, list) {
+  const seen = new Set();
+  const items = list.filter((o) => (seen.has(o.hash) ? false : (seen.add(o.hash), true)));
+  const devMap = new Map();
+  const D = (id) => devMap.get(id) || devMap.set(id, { id, chunks: [], acts: 0, first: Infinity, last: 0, app: '', native: undefined, ua: '', names: new Set(), bytes: 0 }).get(id);
+  const acts = new Map();
+  const names = new Set();
+  for (const o of items) {
+    const c = o.c, dv = D(c.d || '?');
+    dv.chunks.push({ n: c.n || 0, p: c.p || '', hash: o.hash, t: c.t, from: c.from, to: c.to, na: (c.a || []).length, s: c.s, x: !!c.x, u: c.u, app: c.app, file: o.file, size: o.size });
+    dv.bytes += o.size;
+    dv.names.add(c.u);
+    if (c.u && c.u !== user) names.add(c.u);
+    if (typeof c.nat === 'boolean') dv.native = c.nat;
+    if (c.app && (!dv.app || verLt(dv.app, c.app))) dv.app = c.app;
+    for (const t of [c.from, c.to]) if (t) { dv.first = Math.min(dv.first, t); dv.last = Math.max(dv.last, t); }
+    for (const a of c.a || []) {
+      if (a.k === 'open' && a.d && a.d.ua) dv.ua = a.d.ua;
+      const k = a.t + '|' + a.k + '|' + JSON.stringify(a.d || null);
+      if (!acts.has(k)) { acts.set(k, { t: a.t, k: a.k, d: a.d, dev: dv.id }); dv.acts++; }
+    }
+  }
+  const devices = [...devMap.values()].sort((a, b) => a.first - b.first);
+  const history = { bets: new Map(), ledger: new Map(), trades: new Map() };
+  const clash = [];
+  const points = [];
+  const gaps = [];
+  devices.forEach((dv, i) => {
+    dv.letter = String.fromCharCode(65 + (i % 26));
+    dv.color = COLORS[i % COLORS.length];
+    if (dv.first === Infinity) dv.first = 0;
+    // 사슬 검사: 계정 이름마다 (가계정 → 핸들이면 한 기기에 사슬이 둘)
+    const byU = new Map();
+    for (const c of dv.chunks.filter((c) => !c.x)) (byU.get(c.u) || byU.set(c.u, []).get(c.u)).push(c);
+    dv.chainOk = true;
+    for (const [u, cs] of byU) {
+      cs.sort((a, b) => a.n - b.n || a.t - b.t);
+      const who = u !== user ? `(${u}) ` : '';
+      if (cs[0].n > 1) { gaps.push({ dev: dv, msg: `${who}조각 1~${cs[0].n - 1} 없음 (처음 부분)` }); dv.chainOk = false; }
+      else cs[0].ok = !cs[0].p;
+      for (let k = 1; k < cs.length; k++) {
+        const a = cs[k - 1], b = cs[k];
+        if (b.n === a.n) { gaps.push({ dev: dv, msg: `${who}조각 ${b.n} 이 두 개예요 (사슬이 갈라짐)` }); dv.chainOk = false; continue; }
+        if (b.n > a.n + 1) { gaps.push({ dev: dv, msg: `${who}조각 ${a.n + 1}${b.n - 1 > a.n + 1 ? '~' + (b.n - 1) : ''} 없음 (${whenY(a.to)} ~ ${whenY(b.from)})` }); dv.chainOk = false; }
+        else if (b.p !== a.hash) { gaps.push({ dev: dv, msg: `${who}조각 ${b.n} 의 앞 조각 해시가 맞지 않음 (바뀌었거나 다른 조각)` }); dv.chainOk = false; }
+        else b.ok = true;
+      }
+    }
+    // 상태 다시 만들기: 찍은 순서대로 칸을 덮어쓴다
+    const order = dv.chunks.filter((c) => c.s).sort((a, b) => (a.s.at || a.t) - (b.s.at || b.t));
+    const st = { at: 0, g: null, gAt: 0, f: {}, fAt: {}, pr: null, br: null, dv: null, w: null, known: false, full: 0, snaps: 0 };
+    for (const c of order) {
+      const s = c.s, at = s.at || c.t;
+      st.snaps++;
+      if (s.full) { st.known = true; st.full++; }
+      if (s.w) { st.w = s.w; points.push({ at, dev: dv, w: s.w }); }
+      if (s.g) { st.g = s.g; st.gAt = at; }
+      if (s.pr) st.pr = s.pr;
+      if (s.br) st.br = s.br;
+      if (s.dv) { st.dv = s.dv; dv.ua = s.dv.ua || dv.ua; }
+      for (const [k, v] of Object.entries(s.f || {})) { st.f[k] = v; st.fAt[k] = at; }
+      for (const kind of ['bets', 'ledger', 'trades']) for (const x of (s.h || {})[kind] || []) {
+        const id = x.id || x.time + '|' + JSON.stringify(x);
+        const have = history[kind].get(id);
+        if (!have) history[kind].set(id, { x, src: new Set([dv.letter]) });
+        else { have.src.add(dv.letter); if (JSON.stringify(have.x) !== JSON.stringify(x) && !have.clash) { have.clash = true; clash.push({ kind, id, a: have.x, b: x, dev: dv }); } }
+      }
+      st.at = Math.max(st.at, at);
+    }
+    dv.state = st;
+    if (typeof dv.native !== 'boolean' && st.dv) dv.native = st.dv.native;
+    const ui = uaInfo(dv.ua);
+    dv.kind = dv.native ? '앱' : dv.native === false ? '웹' : '?';
+    dv.os = ui.os; dv.model = ui.model; dv.br = ui.br;
+    dv.name = [dv.kind, ui.model || ui.os, dv.native ? '' : ui.br].filter(Boolean).join(' · ');
+  });
+  const H = {};
+  for (const k of ['bets', 'ledger', 'trades']) H[k] = [...history[k].values()].map((v) => ({ ...v.x, _src: [...v.src].sort().join('') })).sort((a, b) => (b.time || 0) - (a.time || 0));
+  points.sort((a, b) => a.at - b.at);
+  const activity = [...acts.values()].sort((a, b) => a.t - b.t);
+  const L = { user, names: [...names], devices, activity, H, clash, points, gaps, ui: { tab: 0, dev: '', cat: '', q: '', lim: {}, ldev: '' } };
+  L.first = Math.min(...devices.map((d) => d.first || Infinity));
+  L.last = Math.max(0, ...devices.map((d) => d.last));
+  sessions(L);
+  L.pairs = [];
+  for (let i = 1; i < points.length; i++) L.pairs.push(reconcile(points[i - 1], points[i], H));
+  L.checks = checks(L);
+  return L;
+}
+
+/** 사용 시간: 기기마다 앱 열기 · 돌아옴 → 백그라운드 (기록 없이 30분이 넘으면 끊음) */
+function sessions(L) {
+  const GAP = 30 * 60e3;
+  L.sessions = [];
+  for (const dv of L.devices) {
+    const list = L.activity.filter((a) => a.dev === dv.id);
+    let cur = null, lastT = 0;
+    const end = (t) => { if (cur) { cur.end = Math.max(cur.start, t); cur.sec = (cur.end - cur.start) / 1000; L.sessions.push(cur); cur = null; } };
+    const begin = (t) => (cur = { dev: dv, start: t, n: 0, feed: 0, pages: new Set() });
+    for (const a of list) {
+      if (cur && a.t - lastT > GAP) end(lastT);
+      if (a.k === 'open') { end(lastT); begin(a.t); }
+      else if (!cur && a.k !== 'hide') begin(a.t);
+      if (cur) { cur.n++; if (a.k === 'page') cur.pages.add(a.d && a.d.p); if (a.k === 'feed-stop') cur.feed += (a.d && a.d.sec) || 0; }
+      lastT = a.t;
+      if (a.k === 'hide') end(a.t);
+    }
+    end(lastT);
+    dv.useSec = L.sessions.filter((s) => s.dev === dv).reduce((x, s) => x + s.sec, 0);
+  }
+  L.sessions.sort((a, b) => a.start - b.start);
+}
+
+/** 두 지갑 상태 사이 변화를 내역으로 설명 */
+function reconcile(A, B, H) {
+  const inR = (x) => x.time > A.at && x.time <= B.at;
+  const led = H.ledger.filter(inR), bets = H.bets.filter(inR), tr = H.trades.filter(inR);
+  const sum = (arr, f) => arr.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+  const parts = { ledger: sum(led, (x) => x.amount), bets: sum(bets, (x) => (x.payout || 0) - (x.amount || 0)), trades: sum(tr, (x) => (x.gross ?? x.pnl ?? 0) - (x.fee || 0)), upnl: (B.w.upnl || 0) - (A.w.upnl || 0) };
+  const diff = (B.w.total || 0) - (A.w.total || 0);
+  const residual = diff - (parts.ledger + parts.bets + parts.trades + parts.upnl);
+  const oldest = (k) => (H[k].length ? H[k][H[k].length - 1].time : Infinity);
+  const cut = ['bets', 'ledger', 'trades'].filter((k) => oldest(k) > A.at && H[k].length >= SNAP_MAX[k]);
+  return { A, B, diff, parts, n: { ledger: led.length, bets: bets.length, trades: tr.length }, residual, ok: Math.abs(residual) <= 0.05 + 0.005 * bets.length, cut };
+}
+
+const learnCount = (x) => (x ? Object.keys(x.a || {}).length + Object.keys(x.t || {}).length + Object.keys(x.w || {}).length : 0);
+
+function learnDiff(x, y) {
+  const epoch = Math.max(x.at || 0, y.at || 0);
+  const sc = (z) => { const f = Math.pow(0.97, Math.round((epoch - (z.at || epoch)) / 86400000)); const m = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, v * f])); return { a: m(z.a), t: m(z.t), w: m(z.w) }; };
+  const a = sc(x), b = sc(y);
+  const out = { onlyX: [], onlyY: [], differ: [], same: 0 };
+  for (const part of ['a', 't', 'w']) for (const k of new Set([...Object.keys(a[part]), ...Object.keys(b[part])])) {
+    const u = a[part][k], v = b[part][k];
+    if (u === undefined) out.onlyY.push({ part, k, v }); else if (v === undefined) out.onlyX.push({ part, k, v: u });
+    else if (Math.abs(u - v) > 0.05) out.differ.push({ part, k, u, v }); else out.same++;
+  }
+  return out;
+}
+
+/** 점검: ok · warn · bad · info */
+function checks(L) {
+  const out = [];
+  const push = (lv, title, body = '') => out.push({ lv, title, body });
+  const total = L.devices.reduce((s, d) => s + d.chunks.length, 0);
+  if (L.gaps.length) push('bad', `빠졌거나 맞지 않는 조각 ${L.gaps.length}건`, L.gaps.map((g) => `기기 ${g.dev.letter}: ${g.msg}`).join('\n'));
+  else if (L.devices.some((d) => d.chunks.some((c) => !c.x))) push('ok', `조각 ${total}개가 기기별로 빠짐없이 이어져요`);
+  if (L.devices.some((d) => d.chunks.some((c) => c.x))) push('info', '기록 탭에서 내보낸 파일이 섞여 있어요', '내보내기는 그 기기의 기록 전부와 상태 하나예요. 조각과 겹치는 기록은 한 번만 보여요.');
+  const latest = L.points[L.points.length - 1];
+  if (!latest) push('warn', '지갑 · 게임 상태가 아직 없어요', '상태는 12시간마다 · 출석할 때 조각에 함께 들어가요.');
+  else {
+    const age = L.last - latest.at;
+    push(age > 2 * 86400e3 ? 'warn' : 'ok', `지금 지갑 ${usd(latest.w.total)} USDT — 기기 ${latest.dev.letter} · ${whenY(latest.at)} 상태`, '지갑 · 게임은 계정 하나의 것이라 모든 기기 상태 중 가장 최근 것이 지금이에요. 기기마다 금액이 다르게 보이는 건 상태를 찍은 시각이 달라서예요.' + (age > 2 * 86400e3 ? `\n마지막 기록(${whenY(L.last)})보다 ${ago(latest.at, L.last)} 오래된 상태예요.` : ''));
+  }
+  const bad = L.pairs.filter((p) => !p.ok && !p.cut.length), cut = L.pairs.filter((p) => !p.ok && p.cut.length);
+  if (L.pairs.length && !bad.length && !cut.length) push('ok', `상태 ${L.points.length}개 사이 지갑 변화가 모두 내역으로 설명돼요`, '차이 = 보상·입출금 + 게임 손익 + 선물 실현 손익 + 미실현 손익 변화');
+  if (bad.length) push('warn', `지갑 변화가 내역과 맞지 않는 구간 ${bad.length}곳`, bad.slice(0, 8).map((p) => `${whenY(p.A.at)} [${p.A.dev.letter}] → ${whenY(p.B.at)} [${p.B.dev.letter}]: 차이 ${signed(p.diff)} 중 ${signed(p.residual)} 설명 안 됨`).join('\n') + '\n흔한 이유: 관리자 지급·회수, 청산, 끝전(머니박스). \'지갑 · 게임\' 탭에서 구간별로 볼 수 있어요.');
+  if (cut.length) push('info', `오래된 내역이 잘려 맞춰 볼 수 없는 구간 ${cut.length}곳`);
+  if (L.clash.length) push('bad', `같은 번호인데 기기마다 내용이 다른 내역 ${L.clash.length}건`, L.clash.slice(0, 8).map((c) => `${{ bets: '게임', ledger: '보상', trades: '선물' }[c.kind]} ${c.id} (기기 ${c.dev.letter})`).join('\n'));
+  const withL = L.devices.filter((d) => learnCount(d.state.f.aff) > 0);
+  if (withL.length > 1) {
+    const [a, ...rest] = withL.slice().sort((p, q) => q.state.fAt.aff - p.state.fAt.aff);
+    for (const b of rest) {
+      const df = learnDiff(a.state.f.aff, b.state.f.aff);
+      const n = df.onlyX.length + df.onlyY.length + df.differ.length;
+      push(n ? 'info' : 'ok', n ? `기기 ${a.letter} · ${b.letter}의 피드 학습이 조금 달라요` : `기기 ${a.letter} · ${b.letter}의 피드 학습이 같아요`, n ? `상태를 찍은 시각(${whenY(a.state.fAt.aff)} · ${whenY(b.state.fAt.aff)}) 사이에 학습이 더 쌓였거나, 동기화가 꺼져 있었어요. ${a.letter}에만 ${df.onlyX.length} · ${b.letter}에만 ${df.onlyY.length} · 점수 다름 ${df.differ.length}` : '');
+    }
+  }
+  const off = L.devices.filter((d) => (d.state.pr || {})['muffin-trade:algo-sync'] === '0');
+  if (off.length) push('info', `알고리즘 동기화를 끈 기기: ${off.map((d) => d.letter).join(', ')}`);
+  const accts = [...new Set(L.devices.map((d) => (d.state.f.acct || {}).handle).filter(Boolean))];
+  if (accts.length > 1) push('info', `기기마다 다른 Bluesky 계정: ${accts.map((h) => '@' + h).join(', ')}`);
+  const vers = [...new Set(L.devices.map((d) => d.app).filter(Boolean))];
+  if (vers.length > 1) push('info', `기기마다 앱 버전이 달라요: ${L.devices.filter((d) => d.app).map((d) => d.letter + ' v' + d.app).join(' · ')}`);
+  if (L.names.length) push('info', `같은 사람으로 묶은 다른 이름: ${L.names.join(', ')}`, '핸들 정하기 기록 · 조각 사슬 · 같은 파일로 이어서 한 사람으로 봤어요.');
+  const errs = L.activity.filter((a) => a.k === 'error').length;
+  if (errs) push('info', `앱 오류 ${errs}건`, '\'타임라인\'에서 \'오류 · 차단\'을 고르면 볼 수 있어요.');
+  const order = { bad: 0, warn: 1, info: 2, ok: 3 };
+  return out.sort((a, b) => order[a.lv] - order[b.lv]);
+}
+
+// ═══ 그리기 ═══════════════════════════════════════════════════
+const dtag = (dv) => (dv ? `<span class="dtag" style="--c:${dv.color}" title="${esc(dv.name)}">${dv.letter}</span>` : '');
+const srcTags = (L, s) => [...(s || '')].map((ch) => dtag(L.devices.find((d) => d.letter === ch))).join('');
+const stat = (label, value, cls = '', sub = '') => `<div class="stat ${cls}"><span class="muted small">${label}</span><b>${value}</b>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
+const LV = { ok: '✓', warn: '⚠', bad: '✕', info: 'ℹ' };
+
+/** 표 (긴 표는 나눠서 · '더 보기') */
+function table(L, key, head, rows, opt = {}) {
+  if (!rows.length) return '<p class="muted small">없어요.</p>';
+  const lim = L.ui.lim[key] || opt.page || 400;
+  const real = rows.filter((r) => typeof r !== 'string').length;
+  return `<div class="scroll ${opt.short ? 'short' : ''}"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, lim).map((r) => (typeof r === 'string' ? r : `<tr>${r.join('')}</tr>`)).join('')}</tbody></table></div>${rows.length > lim ? `<button class="ghost more" data-more="${esc(key)}" data-lim="${lim}">더 보기 (${rows.length - lim}줄 남음)</button>` : `<p class="sub">${real}개</p>`}`;
+}
+
+const selDev = (L) => L.devices.find((d) => d.id === L.ui.dev) || null;
+const acts = (L) => { const d = selDev(L); return d ? L.activity.filter((a) => a.dev === d.id) : L.activity; };
+const devOf = (L, id) => L.devices.find((d) => d.id === id);
+const only = (L) => (selDev(L) ? ` <span class="sub">— 기기 ${selDev(L).letter}만</span>` : '');
+
+function devCards(L) {
+  const sel = L.ui.dev;
+  return `<div class="devices">${L.devices.length > 1 ? `<button type="button" class="dev all ${sel ? '' : 'on'}" data-dev=""><span class="t">모든 기기 ${L.devices.length}대</span><span class="s">기기를 누르면 그 기기 것만 봐요</span></button>` : ''}${L.devices.map((d) => `<button type="button" class="dev ${sel === d.id ? 'on' : sel ? 'off' : ''}" style="--c:${d.color}" data-dev="${esc(d.id)}">
+      <span class="t"><span class="dl">${d.letter}</span>${d.native ? '📱' : '🌐'} ${esc(d.name)}</span>
+      <span class="s">v${esc(d.app || '?')} · 마지막 활동 ${whenY(d.last)}${L.last - d.last > 60000 ? ` (${ago(d.last, L.last)} 전)` : ''}</span>
+      <span class="s">사용 ${dur(d.useSec)} · 기록 ${d.acts} · 조각 ${d.chunks.length} ${d.chainOk ? '<span class="ok">✓</span>' : '<span class="err">✕ 빠짐</span>'}</span>
+    </button>`).join('')}</div>`;
+}
+
+function tabOverview(L) {
+  const p = L.points[L.points.length - 1];
+  const A = acts(L);
+  const F = (k) => A.filter((a) => a.k === k).length;
+  const lastDay = dayKey(L.last);
+  const useDay = L.sessions.filter((s) => dayKey(s.start) === lastDay && (!L.ui.dev || s.dev.id === L.ui.dev)).reduce((x, s) => x + s.sec, 0);
+  const feedSec = A.filter((a) => a.k === 'feed-stop').reduce((x, a) => x + ((a.d && a.d.sec) || 0), 0);
+  const latestPerDev = L.devices.map((d) => { const last = L.activity.filter((a) => a.dev === d.id).slice(-1)[0]; return `<tr><td class="k">${dtag(d)} ${esc(d.name)}</td><td class="t">${whenY(d.last)}</td><td>${last ? kindTag(last.k) + ' ' + actDetail(last) : ''}</td></tr>`; }).join('');
+  return `<div class="checks">${L.checks.map((c) => `<div class="ck ${c.lv}"><span class="ic">${LV[c.lv]}</span><div><b>${esc(c.title)}</b>${c.body ? `<div class="sub">${esc(c.body).replace(/\n/g, '<br>')}</div>` : ''}</div></div>`).join('')}</div>
+    <h3>숫자로${only(L)}</h3>
+    <div class="grid">
+      ${stat('지금 총 자산가치', p ? usd(p.w.total) + ' USDT' : '-', 'hot', p ? `기기 ${p.dev.letter} · ${whenY(p.at)} 상태` : '')}
+      ${stat('사용 가능 · 미실현', p ? `${usd(p.w.available)} · ${signed(p.w.upnl)}` : '-')}
+      ${stat('기록 기간', whenY(L.first), '', `~ ${whenY(L.last)}`)}
+      ${stat(`마지막 날 사용 (${lastDay.slice(5)})`, dur(useDay))}
+      ${stat('피드 시청', dur(feedSec))}
+      ${stat('좋아요 · 리포스트', `${F('bsky-like')} · ${F('bsky-repost')}`)}
+      ${stat('미디어 저장', `${F('bsky-save')}번`, '', F('bsky-save-all') ? `계정 전체 ${F('bsky-save-all')}` : '')}
+      ${stat('검색', F('bsky-search'))}
+      ${stat('방문 · 영상', `${F('web')} · ${F('video-end')}`)}
+      ${stat('게임 (모든 기기 합침)', L.H.bets.length + '판')}
+      ${stat('오류', F('error'))}
+    </div>
+    <h3>기기마다 마지막으로 한 일</h3><div class="scroll short"><table><tbody>${latestPerDev}</tbody></table></div>`;
+}
+
+function tabTimeline(L) {
+  const ui = L.ui;
+  const q = ui.q.trim().toLowerCase();
+  let list = acts(L).filter((a) => !ui.cat || catOf(a.k) === ui.cat);
+  if (q) list = list.filter((a) => (((ACT[a.k] || [a.k])[0]) + ' ' + JSON.stringify(a.d || '')).toLowerCase().includes(q));
+  const rows = [];
+  let day = '';
+  for (let i = list.length - 1; i >= 0; i--) {
+    const a = list[i], k = dayKey(a.t);
+    if (k !== day) { day = k; rows.push(`<tr class="day"><td colspan="4">${dayOf(a.t)}</td></tr>`); }
+    rows.push([`<td class="t">${when(a.t)}</td>`, `<td>${dtag(devOf(L, a.dev))}</td>`, `<td class="k">${kindTag(a.k)}</td>`, `<td>${actDetail(a)}</td>`]);
+  }
+  return `<div class="chips">${CATS.map(([v, l]) => `<button type="button" class="${ui.cat === v ? 'on' : ''}" data-cat="${v}">${l}</button>`).join('')}</div>
+    <input type="search" placeholder="찾기 (예: 고양이, youtube, 오류 내용)" value="${esc(ui.q)}" data-q style="width:100%;margin:4px 0 8px">
+    ${table(L, 'tl', ['시각', '기기', '종류', '내용'], rows)}`;
+}
+
+function tabUsage(L) {
+  const days = new Map(), feedBy = new Map();
+  for (const s of L.sessions) { const k = dayKey(s.start); const m = days.get(k) || days.set(k, new Map()).get(k); m.set(s.dev, (m.get(s.dev) || 0) + s.sec); }
+  for (const a of L.activity) if (a.k === 'feed-stop') { const k = dayKey(a.t); const m = feedBy.get(k) || feedBy.set(k, new Map()).get(k); const dv = devOf(L, a.dev); m.set(dv, (m.get(dv) || 0) + ((a.d && a.d.sec) || 0)); }
+  const max = Math.max(1, ...[...days.values()].map((m) => [...m.values()].reduce((x, y) => x + y, 0)));
+  const dayRows = [...days.keys()].sort().reverse().map((k) => {
+    const m = days.get(k), total = [...m.values()].reduce((x, y) => x + y, 0), fb = feedBy.get(k) || new Map();
+    const bar = `<div class="usage" style="width:${Math.max(6, (total / max) * 100)}%">${[...m].map(([d, s]) => `<i style="--c:${d.color};width:${(s / total) * 100}%" title="기기 ${d.letter} ${dur(s)}"></i>`).join('')}</div>`;
+    return [`<td class="t">${dayOf(Date.parse(k + 'T12:00:00+09:00'))}</td>`, `<td class="n"><b>${dur(total)}</b></td>`, ...L.devices.map((d) => `<td class="n">${m.get(d) ? dur(m.get(d)) : ''}${fb.get(d) ? `<div class="sub">피드 ${dur(fb.get(d))}</div>` : ''}</td>`), `<td style="width:28%">${bar}</td>`];
+  });
+  const sess = L.sessions.filter((s) => !L.ui.dev || s.dev.id === L.ui.dev).slice().reverse().map((s) => [`<td class="t">${whenY(s.start)} ~ ${when(s.end)}</td>`, `<td>${dtag(s.dev)}</td>`, `<td class="n">${dur(s.sec)}</td>`, `<td class="n">${s.feed ? dur(s.feed) : ''}</td>`, `<td class="small">${esc([...s.pages].filter(Boolean).slice(0, 8).join(' · '))}</td>`, `<td class="n">${s.n}</td>`]);
+  return `<div class="note">사용 시간 = 앱 열기 · 돌아옴부터 백그라운드까지 (기록 없이 30분이 지나면 끊어서 셈). 피드 = 피드 화면에 있던 시간.</div>
+    <h3>날짜별</h3>${table(L, 'days', ['날짜', '합계', ...L.devices.map((d) => `${dtag(d)} ${esc(d.kind)}`), ''], dayRows, { page: 60 })}
+    <h3>사용 구간${only(L)}</h3>${table(L, 'sess', ['시작 ~ 끝', '기기', '길이', '피드', '본 화면', '기록'], sess)}`;
+}
+
+function tabWallet(L) {
+  const p = L.points[L.points.length - 1];
+  const gd = L.devices.filter((d) => d.state.g).sort((a, b) => b.state.gAt - a.state.gAt)[0];
+  const g = gd ? gd.state.g : {};
+  const H = L.H;
+  const pos = Object.values(g.positions || {});
+  const active = Object.entries(g.active || {}).filter(([, v]) => v);
+  const games = {};
+  for (const b of H.bets) games[b.game] = (games[b.game] || 0) + 1;
+  const wager = H.bets.reduce((s, b) => s + (b.amount || 0), 0), won = H.bets.reduce((s, b) => s + (b.payout || 0), 0);
+  const pairRows = L.pairs.slice().reverse().map((x) => [
+    `<td class="t">${dtag(x.A.dev)} ${whenY(x.A.at)}<br>${dtag(x.B.dev)} ${whenY(x.B.at)}</td>`, `<td class="n">${usd(x.A.w.total)}<br>${usd(x.B.w.total)}</td>`, `<td class="n"><b>${signed(x.diff)}</b></td>`,
+    `<td class="n">${signed(x.parts.ledger)}<div class="sub">${x.n.ledger}건</div></td>`, `<td class="n">${signed(x.parts.bets)}<div class="sub">${x.n.bets}판</div></td>`, `<td class="n">${signed(x.parts.trades)}<div class="sub">${x.n.trades}건</div></td>`, `<td class="n">${signed(x.parts.upnl)}</td>`,
+    `<td class="n ${x.ok ? 'ok' : x.cut.length ? 'muted' : 'warn'}">${x.ok ? '✓' : x.cut.length ? signed(x.residual) + '<div class="sub">내역 잘림</div>' : '⚠ ' + signed(x.residual)}</td>`]);
+  const hnote = (k) => `<p class="sub">모든 기기가 보낸 내역을 번호로 합쳤어요 (${H[k].length}건${H[k].length ? ' · ' + whenY(H[k][H[k].length - 1].time) + ' 부터' : ''}). 출처 = 그 내역을 보낸 기기.</p>`;
+  return `<div class="grid">
+      ${stat('총 자산가치', p ? usd(p.w.total) + ' USDT' : '-', 'hot', p ? `기기 ${p.dev.letter} · ${whenY(p.at)} 상태` : '')}
+      ${stat('사용 가능', p ? usd(p.w.available) : '-')}${stat('선물 증거금', p ? usd(p.w.futuresMargin) : '-')}${stat('미실현 PnL', p ? signed(p.w.upnl) : '-')}${stat('게임 진행 중', p ? usd(p.w.inPlay) : '-')}
+      ${stat('출석 · 경험치', `${g.attendCount ?? '-'} · ${g.xp ?? '-'}`)}${stat('출석판 · 뽑기권', `${(g.board?.done ?? 0) + 1}번째 판 ${g.board?.day ?? 0}/28 · ${g.relicTickets ?? 0}장`)}${stat('상자 · 저금통', `${g.boxes ?? '-'} · ${usd(g.moneyBox)}`)}
+      ${stat('베팅 / 받은 금액', `${num(wager)} / ${num(won)}`, '', `${H.bets.length}판`)}
+    </div>
+    <p class="sub">많이 한 게임: ${Object.entries(games).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(GAME_NAME[k] || k)} ${v}`).join(' · ') || '없음'}</p>
+    ${pos.length ? `<h3>포지션</h3>${table(L, 'pos', ['종목', '방향', '수량', '진입', '그때 가격', '증거금'], pos.map((x) => [`<td class="k">${esc(x.symbol)}</td>`, `<td>${esc(x.side)} ${x.leverage}x</td>`, `<td class="n">${x.qty}</td>`, `<td class="n">${x.entry}</td>`, `<td class="n">${((p && p.w.marks) || {})[x.symbol] ?? '-'}</td>`, `<td class="n">${usd(x.margin)}</td>`]))}` : ''}
+    ${(g.orders || []).length ? `<h3>대기 주문</h3>${table(L, 'ord', ['종목', '방향', '종류', '가격', '수량'], g.orders.map((o) => [`<td class="k">${esc(o.symbol)}</td>`, `<td>${esc(o.side)}</td>`, `<td>${esc(o.type || '')}</td>`, `<td class="n">${o.price ?? ''}</td>`, `<td class="n">${o.qty}</td>`]))}` : ''}
+    ${active.length ? `<h3>진행 중인 게임</h3><p>${active.map(([k, v]) => `${esc(GAME_NAME[k] || k)} ${usd(v.amount)}${v.multiplier ? ' · ' + v.multiplier + '×' : ''}`).join(' · ')}</p>` : ''}
+    <h3>상태 사이 지갑 변화 <span class="sub">— 차이 = 보상·입출금 + 게임 손익(받음 − 베팅) + 선물 실현(− 수수료) + 미실현 변화</span></h3>
+    ${table(L, 'pairs', ['구간', '총 자산', '차이', '보상', '게임', '선물', '미실현', '설명 안 됨'], pairRows, { page: 100 })}
+    <h3>게임</h3>${hnote('bets', '게임 기록')}${table(L, 'bets', ['시각', '게임', '베팅', '배율', '받음', '내용', '출처'], H.bets.map((b) => [`<td class="t">${whenY(b.time)}</td>`, `<td class="k">${esc(GAME_NAME[b.game] || b.game)}</td>`, `<td class="n">${num(b.amount)}</td>`, `<td class="n">${num(b.multiplier, 4)}×</td>`, `<td class="n">${num(b.payout)}</td>`, `<td class="small">${esc(b.detail)}</td>`, `<td>${srcTags(L, b._src)}</td>`]), { page: 200 })}
+    <h3>보상 · 입출금</h3>${hnote('ledger', '보상·입출금')}${table(L, 'ledger', ['시각', '종류', '금액', '메모', '출처'], H.ledger.map((l) => [`<td class="t">${whenY(l.time)}</td>`, `<td class="k">${esc(LEDGER_NAME[l.kind] || l.kind)}</td>`, `<td class="n">${signed(l.amount)}</td>`, `<td>${esc(l.note)}</td>`, `<td>${srcTags(L, l._src)}</td>`]), { page: 200 })}
+    <h3>선물 거래</h3>${hnote('trades', '선물 거래')}${table(L, 'trades', ['시각', '종목', '방향', '구분', '가격', '손익', '수수료', '출처'], H.trades.map((t) => [`<td class="t">${whenY(t.time)}</td>`, `<td class="k">${esc(t.symbol)}</td>`, `<td>${esc(t.side)} ${t.leverage}x</td>`, `<td>${esc(t.action)}</td>`, `<td class="n">${num(t.price, 6)}</td>`, `<td class="n">${signed(t.pnl)}</td>`, `<td class="n">${t.fee ? usd(t.fee) : ''}</td>`, `<td>${srcTags(L, t._src)}</td>`]), { page: 200 })}
+    ${L.clash.length ? `<h3>내역 충돌</h3>${table(L, 'clash', ['종류', '번호', '기기', '처음 본 내용', '다른 내용'], L.clash.map((c) => [`<td class="k">${{ bets: '게임', ledger: '보상', trades: '선물' }[c.kind]}</td>`, `<td class="small">${esc(c.id)}</td>`, `<td>${dtag(c.dev)}</td>`, `<td><pre>${esc(JSON.stringify(c.a))}</pre></td>`, `<td><pre>${esc(JSON.stringify(c.b))}</pre></td>`]))}` : ''}`;
+}
+
+function tabFeed(L) {
+  const A = acts(L);
+  const F = (...k) => A.filter((a) => k.includes(a.k)).reverse();
+  const tagRow = (a) => [`<td class="t">${whenY(a.t)}</td>`, `<td>${dtag(devOf(L, a.dev))}</td>`, `<td>${kindTag(a.k)} ${actDetail(a)}</td>`];
+  const row = (a) => [`<td class="t">${whenY(a.t)}</td>`, `<td>${dtag(devOf(L, a.dev))}</td>`, `<td>${actDetail(a)}</td>`];
+  // 저장: 누른 기록과 끝난 기록을 작업 번호로 묶는다
+  const ends = new Map();
+  for (const a of L.activity) if ((a.k === 'bsky-save-end' || a.k === 'bsky-save-again') && a.d && a.d.job) (ends.get(a.d.job) || ends.set(a.d.job, []).get(a.d.job)).push(a);
+  let noEnd = 0;
+  const saves = F('bsky-save').map((a) => {
+    const e = ends.get(a.d && a.d.job) || [];
+    if (!e.some((x) => x.k === 'bsky-save-end')) noEnd++;
+    return [`<td class="t">${whenY(a.t)}</td>`, `<td>${dtag(devOf(L, a.dev))}</td>`, `<td>${actDetail(a)}</td>`, `<td>${e.length ? e.map((x) => (x.k === 'bsky-save-end' ? saveResult(x.d) : actDetail(x)) + ` <span class="sub">${whenY(x.t)}</span>`).join('<br>') : '<span class="warn">끝난 기록 없음</span><div class="sub">받는 중에 앱이 꺼졌거나 아직 받는 중</div>'}</td>`];
+  });
+  // 학습: 기기마다 마지막 것 (기본은 가장 최근에 찍힌 기기)
+  const withL = L.devices.filter((d) => learnCount(d.state.f.aff)).sort((a, b) => b.state.fAt.aff - a.state.fAt.aff);
+  const ld = devOf(L, L.ui.ldev) || (selDev(L) && learnCount(selDev(L).state.f.aff) ? selDev(L) : withL[0]);
+  const f = ld ? ld.state.f : {};
+  const aff = f.aff;
+  const top = (o, fmt) => Object.entries(o || {}).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).map(([k, v]) => [`<td>${fmt(k)}</td>`, `<td class="n" style="color:${v >= 0 ? '#6ee7b7' : '#fca5a5'}">${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}</td>`]);
+  const algo = f.algo;
+  const PART = { a: '작성자', t: '태그', w: '단어' };
+  const nm = (p) => (p.part === 'a' ? link('https://bsky.app/profile/' + p.k, p.k) : p.part === 't' ? '#' + esc(p.k) : `<b>${esc(p.k)}</b>`);
+  const li = (arr, f2) => (arr.length ? `<div class="scroll short"><table><tbody>${arr.slice(0, 100).map(f2).join('')}</tbody></table></div>` : '<p class="sub">없어요.</p>');
+  const diffHtml = ld && withL.length > 1 ? withL.filter((d) => d !== ld).map((o) => { const df = learnDiff(ld.state.f.aff, o.state.f.aff);
+    return `<h4>${dtag(ld)} ↔ ${dtag(o)} <span class="sub">같음 ${df.same} · ${ld.letter}에만 ${df.onlyX.length} · ${o.letter}에만 ${df.onlyY.length} · 다름 ${df.differ.length} (같은 날 기준 점수)</span></h4><div class="cols"><div><div class="sub">${ld.letter}에만</div>${li(df.onlyX, (p) => `<tr><td class="sub">${PART[p.part]}</td><td>${nm(p)}</td><td class="n">${p.v.toFixed(2)}</td></tr>`)}</div><div><div class="sub">${o.letter}에만</div>${li(df.onlyY, (p) => `<tr><td class="sub">${PART[p.part]}</td><td>${nm(p)}</td><td class="n">${p.v.toFixed(2)}</td></tr>`)}</div><div><div class="sub">점수 다름 (${ld.letter} / ${o.letter})</div>${li(df.differ, (p) => `<tr><td class="sub">${PART[p.part]}</td><td>${nm(p)}</td><td class="n">${p.u.toFixed(2)} / ${p.v.toFixed(2)}</td></tr>`)}</div></div>`; }).join('') : '';
+  const dms = F('bsky-dm');
+  const byWith = {};
+  for (const a of dms.slice().reverse()) (byWith[a.d.with || '?'] ||= []).push(a);
+  const stops = A.filter((a) => a.k === 'feed-stop');
+  return `<div class="grid">
+      ${stat('Bluesky 계정', [...new Set(L.devices.map((d) => (d.state.f.acct || {}).handle).filter(Boolean))].map((h) => '@' + esc(h)).join('<br>') || '연결 안 함', 'hot')}
+      ${stat('피드 시청', dur(stops.reduce((x, a) => x + ((a.d && a.d.sec) || 0), 0)), '', `본 글 ${stops.reduce((x, a) => x + ((a.d && a.d.posts) || 0), 0)}개 · 성인 ${stops.reduce((x, a) => x + ((a.d && a.d.adult) || 0), 0)}`)}
+      ${stat('좋아요 · 리포스트 · 인용', `${F('bsky-like').length} · ${F('bsky-repost').length} · ${F('bsky-quote').length}`)}
+      ${stat('글 열기 · 오래 읽음', `${F('bsky-open').length} · ${F('bsky-dwell').length}`)}
+      ${stat('미디어 저장', `${F('bsky-save').length}번`, noEnd ? 'warn' : '', noEnd ? `끝난 기록 없음 ${noEnd}` : '')}
+      ${stat('관심 없음 · 덜 보기', `${F('bsky-dismiss').length} · ${F('bsky-less').length}`)}
+      ${stat('검색', F('bsky-search').length)}${stat('팔로우 · 언팔로우', `${F('bsky-follow').length} · ${F('bsky-unfollow').length}`)}${stat('메시지', dms.length)}
+    </div>
+    <h3>미디어 저장${only(L)} <span class="sub">— 누른 때 · 결과</span></h3>${table(L, 'saves', ['시각', '기기', '저장한 것', '결과'], saves, { page: 100 })}
+    ${F('bsky-save-all').length ? `<h3>계정 미디어 전체 저장</h3>${table(L, 'saveall', ['시각', '기기', '계정'], F('bsky-save-all').map(row), { short: true })}` : ''}
+    <h3>좋아요 · 리포스트 · 인용</h3>${table(L, 'likes', ['시각', '기기', '글'], F('bsky-like', 'bsky-repost', 'bsky-quote', 'bsky-unlike', 'bsky-unrepost').map(tagRow), { page: 150 })}
+    <h3>검색어</h3>${table(L, 'search', ['시각', '기기', '검색어'], F('bsky-search').map(row), { page: 150, short: true })}
+    <h3>관심 없음 · 덜 보기</h3>${table(L, 'dis', ['시각', '기기', '내용'], F('bsky-dismiss', 'bsky-undismiss', 'bsky-less', 'bsky-unless', 'rec-less').map(tagRow), { page: 150, short: true })}
+    <h3>팔로우 · 언팔로우</h3>${table(L, 'follow', ['시각', '기기', '계정'], F('bsky-follow', 'bsky-unfollow').map(tagRow), { short: true })}
+    <h3>메시지</h3>${Object.keys(byWith).length ? Object.entries(byWith).map(([w, list]) => `<h4>@${esc(w)} <span class="sub">${list.length}개</span></h4>` + table(L, 'dm:' + w, ['보낸 시각', '보낸 사람', '내용'], list.map((a) => [`<td class="t">${whenY(Date.parse(a.d.sentAt))}</td>`, `<td class="k">${a.d.mine ? '나' : '@' + esc(a.d.from)}</td>`, `<td>${esc(a.d.text)}</td>`]), { short: true })).join('') : '<p class="muted small">없어요.</p>'}
+    <h3>알고리즘 설정 변경</h3>${table(L, 'algo', ['시각', '기기', '바뀐 것'], F('bsky-algo', 'bsky-learn-reset', 'bsky-adult-reset').map(tagRow), { short: true })}
+    <h3>피드 학습</h3>
+    <div class="chips"><span class="sub">어느 기기 상태:</span>${L.devices.map((d) => `<button type="button" class="${ld === d ? 'on' : ''}" data-ldev="${esc(d.id)}">${dtag(d)} ${learnCount(d.state.f.aff) ? `학습 ${learnCount(d.state.f.aff)} · ${whenY(d.state.fAt.aff)}` : d.state.snaps ? '학습 없음' : '상태 없음'}</button>`).join('')}</div>
+    ${aff && learnCount(aff) ? `<div class="grid">${stat('작성자', Object.keys(aff.a || {}).length)}${stat('태그', Object.keys(aff.t || {}).length)}${stat('단어', Object.keys(aff.w || {}).length)}${stat('본 글', f.seen ?? '-')}${f.adult ? stat('성인 글 반응 (좋음 / 무관심)', `${Number(f.adult.pos || 0).toFixed(1)} / ${Number(f.adult.neg || 0).toFixed(1)}`) : ''}</div>
+      ${algo ? `<p class="sub">알고리즘: 언어 ${esc(algo.lang || '-')} · 성인 ${esc(algo.adult ?? '-')} · 소스 ${(algo.sources || []).map((x) => esc(x.label) + ' ' + x.weight).join(', ')} · 관심 키워드 ${(algo.likeWords || []).map((x) => esc(x.w)).join(', ') || '없음'} · 덜 보기 키워드 ${(algo.lessWords || []).map((x) => esc(x.w)).join(', ') || '없음'}</p>` : '<p class="sub">알고리즘 설정: 기본값</p>'}
+      <div class="cols"><div><h4>단어</h4>${table(L, 'lw', ['단어', '점수'], top(aff.w, (k) => `<b>${esc(k)}</b>`), { page: 150, short: true })}</div><div><h4>태그</h4>${table(L, 'lt', ['태그', '점수'], top(aff.t, (k) => '#' + esc(k)), { page: 150, short: true })}</div><div><h4>작성자</h4>${table(L, 'la', ['작성자', '점수'], top(aff.a, (k) => link('https://bsky.app/profile/' + k, k)), { page: 150, short: true })}</div></div>
+      <div class="cols"><div><h4>덜 보기 계정</h4>${table(L, 'less', ['계정'], Object.entries(f.less || {}).map(([d, n]) => [`<td>${esc(n)} ${link('https://bsky.app/profile/' + d, d)}</td>`]), { short: true })}</div><div><h4>관심 없음으로 숨긴 글</h4>${table(L, 'hid', ['시각', '글'], Object.entries((f.dis && typeof f.dis === 'object' && f.dis) || {}).sort((a, b) => b[1] - a[1]).map(([u, t]) => [`<td class="t">${whenY(t)}</td>`, `<td>${link(postUrl(u))}</td>`]), { short: true })}</div></div>
+      ${diffHtml ? `<h3>기기끼리 학습 비교</h3>${diffHtml}` : ''}`
+    : '<p class="muted small">학습 기록이 없어요.</p>'}
+    ${ld && (f.dl || []).length ? `<h3>다운로드 작업 <span class="sub">— 기기 ${ld.letter}의 마지막 상태</span></h3>${table(L, 'dl', ['시각', '작업', '파일', '완료', '중복', '실패'], f.dl.map((x) => [`<td class="t">${whenY(x.at)}</td>`, `<td>${esc(x.title)}</td>`, `<td class="n">${x.files}</td>`, `<td class="n">${x.done}</td>`, `<td class="n">${x.dup}</td>`, `<td class="n">${x.fail ?? ''}</td>`]), { short: true })}` : ''}`;
+}
+
+function tabWeb(L) {
+  const A = acts(L).slice().reverse();
+  const row = (a) => [`<td class="t">${whenY(a.t)}</td>`, `<td>${dtag(devOf(L, a.dev))}</td>`, `<td>${actDetail(a)}</td>`];
+  const vids = A.filter((a) => a.k === 'video-end');
+  return `<div class="grid">${stat('방문', A.filter((a) => a.k === 'web').length)}${stat('영상', `${vids.length}회`, '', dur(vids.reduce((s, a) => s + ((a.d && a.d.sec) || 0), 0)))}${stat('피드 링크 창', A.filter((a) => a.k === 'peek-close').length)}${stat('차단', A.filter((a) => a.k === 'blocked').length)}</div>
+    <h3>영상${only(L)}</h3>${table(L, 'vid', ['끝난 시각', '기기', '영상'], vids.map(row), { page: 200 })}
+    <h3>방문${only(L)}</h3>${table(L, 'web', ['시각', '기기', '페이지'], A.filter((a) => a.k === 'web').map(row), { page: 200 })}
+    <h3>피드 링크 창</h3>${table(L, 'peek', ['시각', '기기', '페이지'], A.filter((a) => a.k === 'peek-close').map(row), { short: true })}
+    <h3>차단</h3>${table(L, 'blk', ['시각', '기기', '내용'], A.filter((a) => a.k === 'blocked').map(row), { short: true })}`;
+}
+
+function tabDevices(L) {
+  const D = L.devices;
+  const rows = [
+    ['종류', (d) => d.kind], ['기기', (d) => esc([d.model, d.os].filter(Boolean).join(' · ') || '-')], ['브라우저', (d) => esc(d.br || (d.native ? '앱' : '-'))], ['앱 버전', (d) => esc(d.app || '-')],
+    ['화면 · 언어 · 시간대', (d) => (d.state.dv ? esc(`${d.state.dv.screen} · ${d.state.dv.lang} · ${d.state.dv.tz}`) : '-')],
+    ['기록 기간', (d) => `${whenY(d.first)}<br>${whenY(d.last)}`], ['사용 시간', (d) => dur(d.useSec)], ['사용 기록', (d) => d.acts], ['조각 · 크기', (d) => `${d.chunks.length} · ${(d.bytes / 1024).toFixed(0)}KB`],
+    ['사슬', (d) => (d.chainOk ? '<span class="ok">✓ 이어짐</span>' : '<span class="err">✕ 빠짐</span>')], ['상태 찍은 횟수', (d) => `${d.state.snaps}${d.state.full ? ` (전부 ${d.state.full})` : ''}`],
+    ['마지막 상태', (d) => (d.state.at ? whenY(d.state.at) : '없음')], ['그때 총 자산', (d) => (d.state.w ? usd(d.state.w.total) : '-')],
+    ['Bluesky 계정', (d) => (d.state.f.acct ? '@' + esc(d.state.f.acct.handle) : '-')], ['피드 학습', (d) => (learnCount(d.state.f.aff) ? learnCount(d.state.f.aff) + '개' : '없음')],
+    ['알고리즘 동기화', (d) => ((d.state.pr || {})['muffin-trade:algo-sync'] === '0' ? '꺼짐' : d.state.pr ? '켜짐' : '-')], ['쓴 계정 이름', (d) => esc([...d.names].join(', '))],
+  ];
+  const cmp = `<div class="scroll"><table><thead><tr><th></th>${D.map((d) => `<th>${dtag(d)} ${esc(d.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, f]) => `<tr><td class="k">${l}</td>${D.map((d) => `<td>${f(d)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const secs2 = (s) => (s.full ? '<b>전부</b>' : Object.keys(s).filter((k) => !['at', 'app'].includes(k)).map((k) => (k === 'f' ? 'f(' + Object.keys(s.f).join(',') + ')' : k === 'h' ? 'h(' + Object.entries(s.h).map(([k2, v]) => k2 + ' ' + v.length).join(',') + ')' : k)).join(' '));
+  const chunkRows = D.filter((d) => !L.ui.dev || d.id === L.ui.dev).flatMap((d) => d.chunks.slice().sort((a, b) => (a.u > b.u ? 1 : a.u < b.u ? -1 : a.n - b.n)).map((c) => [`<td>${dtag(d)}${c.u !== L.user ? ` <span class="sub">${esc(c.u)}</span>` : ''}</td>`, `<td class="n">${c.x ? '내보내기' : c.n}</td>`, `<td class="t">${whenY(c.t)}</td>`, `<td class="t">${whenY(c.from)}<br>${whenY(c.to)}</td>`, `<td class="n">${c.na}</td>`, `<td class="small">${c.s ? secs2(c.s) : ''}</td>`, `<td class="n">${(c.size / 1024).toFixed(1)}KB</td>`, `<td>${c.x ? '-' : c.ok ? '<span class="ok">✓</span>' : '<span class="err">✕</span>'}</td>`, `<td class="sub">${esc(c.file)}</td>`]));
+  return `<h3>기기 나란히</h3>${cmp}
+    ${L.gaps.length ? `<h3>사슬 문제</h3>${L.gaps.map((g) => `<p class="err small">✕ 기기 ${g.dev.letter}: ${esc(g.msg)}</p>`).join('')}` : ''}
+    <h3>조각${only(L)}</h3><p class="sub">상태 칸: w 지갑 · g 게임 · h 새 내역 · f 피드(acct 계정 · algo 설정 · aff 학습 · less 덜 보기 · dis 관심 없음 · adult 성인 반응 · seen 본 글 수 · dl 다운로드) · pr 설정 · br 브라우저 · dv 기기 정보 — 바뀐 칸만 들어 있어요</p>
+    ${table(L, 'chunks', ['기기', '번호', '봉인', '기록 범위', '기록', '상태', '크기', '이어짐', '파일'], chunkRows, { page: 300 })}`;
+}
+
+function textLog(L) {
+  const out = [], line = (s = '') => out.push(s), hr = (t) => { line(); line('━━━━ ' + t + ' ' + '━'.repeat(Math.max(4, 40 - t.length))); };
+  const plain = (h) => h.replace(/<br>|<\/div>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+  const p = L.points[L.points.length - 1];
+  line('MuffinX 사용 기록'); line(`계정  ${L.user}${L.names.length ? ' (같은 사람: ' + L.names.join(', ') + ')' : ''}`); line(`기간  ${whenY(L.first)} ~ ${whenY(L.last)} (KST)`);
+  hr(`기기 ${L.devices.length}대`);
+  for (const d of L.devices) line(`[${d.letter}] ${d.name} · v${d.app} · 사용 ${dur(d.useSec)} · 기록 ${d.acts} · 조각 ${d.chunks.length}${d.chainOk ? '' : ' (빠짐)'}`);
+  hr('점검');
+  for (const c of L.checks) { line(`${LV[c.lv]} ${c.title}`); if (c.body) for (const b of c.body.split('\n')) line('    ' + b); }
+  hr('지갑');
+  if (p) line(`총 ${usd(p.w.total)} · 사용 가능 ${usd(p.w.available)} · 미실현 ${signed(p.w.upnl)} (기기 ${p.dev.letter} · ${whenY(p.at)})`);
+  for (const x of L.pairs) line(`${whenY(x.A.at)} [${x.A.dev.letter}] → ${whenY(x.B.at)} [${x.B.dev.letter}]  차이 ${signed(x.diff)} = 보상 ${signed(x.parts.ledger)} + 게임 ${signed(x.parts.bets)} + 선물 ${signed(x.parts.trades)} + 미실현 ${signed(x.parts.upnl)}  남음 ${signed(x.residual)}`);
+  hr(`사용 기록 ${L.activity.length}건`);
+  for (const a of L.activity) line(`${whenY(a.t)}:${String(new Date(a.t).getSeconds()).padStart(2, '0')} [${(devOf(L, a.dev) || {}).letter}] ${(ACT[a.k] || [a.k])[0]}  ${plain(actDetail(a))}`);
+  hr(`게임 ${L.H.bets.length}판`);
+  for (const b of L.H.bets) line(`${whenY(b.time)} ${(GAME_NAME[b.game] || b.game).padEnd(9)} 베팅 ${usd(b.amount).padStart(9)} ${String(b.multiplier).padStart(8)}× 받음 ${usd(b.payout).padStart(10)} ${b.detail || ''}`);
+  hr(`보상 · 입출금 ${L.H.ledger.length}건`);
+  for (const l of L.H.ledger) line(`${whenY(l.time)} ${(LEDGER_NAME[l.kind] || l.kind).padEnd(7)} ${signed(l.amount).padStart(10)} ${l.note || ''}`);
+  hr(`선물 ${L.H.trades.length}건`);
+  for (const t of L.H.trades) line(`${whenY(t.time)} ${t.symbol} ${t.side} ${t.action} 수량 ${t.qty} @ ${t.price} ${t.leverage}x 손익 ${signed(t.pnl)}`);
+  return out.join('\n');
+}
+const tabExport = () => `<div class="row"><button class="ghost" type="button" data-dl="txt">읽기용 텍스트 저장</button><button class="ghost" type="button" data-dl="json">JSON 저장</button></div><p class="sub">텍스트: 기기 · 점검 · 지갑 · 사용 기록 · 내역 전부 (줄마다 기기 글자). JSON: 합친 결과 전부.</p>`;
+
+const TABS = [['개요', tabOverview], ['타임라인', tabTimeline], ['사용 시간', tabUsage], ['지갑 · 게임', tabWallet], ['피드', tabFeed], ['브라우저 · 영상', tabWeb], ['기기 · 조각', tabDevices], ['내보내기', tabExport]];
+
+function render(L, sec) {
+  const nBad = L.checks.filter((c) => c.lv === 'bad').length, nWarn = L.checks.filter((c) => c.lv === 'warn').length;
+  const badge = nBad ? `<span class="pill bad">✕ ${nBad}</span>` : nWarn ? `<span class="pill warn">⚠ ${nWarn}</span>` : '<span class="pill ok">✓ 이상 없음</span>';
+  const sd = selDev(L);
+  sec.innerHTML = `<div class="acct-head"><div class="av">${esc(String(L.user).slice(0, 1).toUpperCase())}</div><div><h2>${esc(L.user)}${isTemp(L.user) ? ' <span class="sub">핸들 정하기 전 (가계정)</span>' : ''} ${badge}</h2><span class="sub">${whenY(L.first)} ~ ${whenY(L.last)} · 기기 ${L.devices.length}대 · 사용 기록 ${L.activity.length} · 조각 ${L.devices.reduce((s, d) => s + d.chunks.length, 0)}${L.names.length ? ' · 같은 사람: ' + esc(L.names.join(', ')) : ''}</span></div></div>
+    ${devCards(L)}
+    ${sd ? `<div class="filterline">지금 <b>기기 ${sd.letter} · ${esc(sd.name)}</b> 것만 보는 중 · 지갑과 게임 · 보상 · 선물 내역은 언제나 모든 기기를 합친 것</div>` : ''}
+    <div class="tabs">${TABS.map(([n], i) => `<button type="button" class="${i === L.ui.tab ? 'on' : ''}" data-t="${i}">${n}${i === 0 && (nBad || nWarn) ? ` <small>${nBad + nWarn}</small>` : ''}</button>`).join('')}</div><div class="body"></div>`;
+  const body = sec.querySelector('.body');
+  const draw = () => {
+    body.innerHTML = TABS[L.ui.tab][1](L);
+    sec.querySelectorAll('[data-t]').forEach((b) => b.classList.toggle('on', +b.dataset.t === L.ui.tab));
+    body.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => { L.ui.lim[b.dataset.more] = +b.dataset.lim + 1000; draw(); }));
+    body.querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { L.ui.cat = b.dataset.cat; delete L.ui.lim.tl; draw(); }));
+    body.querySelectorAll('[data-ldev]').forEach((b) => (b.onclick = () => { L.ui.ldev = b.dataset.ldev; draw(); }));
+    const q = body.querySelector('[data-q]');
+    if (q) { let tm; q.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { L.ui.q = q.value; delete L.ui.lim.tl; draw(); const n = body.querySelector('[data-q]'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 250); }; }
+    body.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = () => { const base = String(L.user).replace(/[^\w가-힣.-]/g, '_'); if (b.dataset.dl === 'txt') download(base + '-읽기.txt', textLog(L)); else download(base + '.json', JSON.stringify(L, (k, v) => (v instanceof Set ? [...v] : (k === 'dev' && v && v.id) ? v.id : v), 2), 'application/json'); }));
+  };
+  sec.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => { L.ui.tab = +b.dataset.t; draw(); }));
+  sec.querySelectorAll('[data-dev]').forEach((b) => (b.onclick = () => { L.ui.dev = L.ui.dev === b.dataset.dev ? '' : b.dataset.dev; L.ui.lim = {}; L.ui.ldev = ''; render(L, sec); }));
+  draw();
+}
+
+// ═══ 열기 ═══════════════════════════════════════════════════
+let pending = [];
+$('logFiles').onchange = (e) => { pending = [...e.target.files]; $('fileNames').textContent = pending.map((f) => f.name).join(', '); };
+
+$('openBtn').onclick = async () => {
+  const msg = $('openMsg'), bar = $('bar');
+  msg.className = 'small muted'; msg.textContent = '여는 중…';
+  $('openBtn').disabled = true;
+  try {
+    const priv = await unlock($('pass').value);
+    const items = [];
+    for (const f of pending) items.push({ name: f.name, text: await f.text() });
+    if ($('paste').value.trim()) items.push({ name: '붙여넣은 기록', text: $('paste').value });
+    if (!items.length) throw new Error('기록 파일을 고르거나 붙여넣어 주세요.');
+    $('out').innerHTML = '';
+    bar.hidden = false;
+    const t0 = performance.now();
+    const { out, errs, total } = await openAll(items, priv, (n, all) => { bar.firstElementChild.style.width = (n / all) * 100 + '%'; msg.textContent = `여는 중… ${n} / ${all}`; });
+    const old = out.filter((o) => o.c.v !== 3);
+    const v3 = out.filter((o) => o.c.v === 3);
+    if (old.length) errs.unshift(`예전 형식(1.11.0 전) 기록 ${old.length}개는 건너뛰었어요 — 1.11.0에서 기록을 처음부터 다시 시작했어요.`);
+    if (errs.length) {
+      const d = document.createElement('section'); d.className = 'card';
+      d.innerHTML = `<h2>열지 못한 것 ${errs.length}개</h2>${errs.slice(0, 50).map((e) => `<p class="err small">${esc(e)}</p>`).join('')}`;
+      $('out').append(d);
+    }
+    const accounts = group(v3).sort((a, b) => isTemp(a.user) - isTemp(b.user) || b.last - a.last);
+    if (accounts.length > 1) {
+      const nav = document.createElement('section'); nav.className = 'card';
+      nav.innerHTML = `<h2>사람 ${accounts.length}명</h2><div class="chips">${accounts.map((L, i) => { const b = L.checks.filter((c) => c.lv === 'bad').length, w = L.checks.filter((c) => c.lv === 'warn').length; return `<button type="button" data-go="${i}">${esc(L.user)} · 기기 ${L.devices.length}${b ? ' · ✕' + b : ''}${w ? ' · ⚠' + w : ''}</button>`; }).join('')}</div>`;
+      $('out').append(nav);
+      nav.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => $('acct-' + b.dataset.go).scrollIntoView({ behavior: 'smooth' })));
+    }
+    accounts.forEach((L, i) => { const sec = document.createElement('section'); sec.className = 'card'; sec.id = 'acct-' + i; $('out').append(sec); render(L, sec); });
+    msg.className = 'small ' + (v3.length ? 'ok' : 'err');
+    msg.textContent = `조각 ${v3.length}/${total}개를 열었어요 (${((performance.now() - t0) / 1000).toFixed(1)}초).`;
+  } catch (err) {
+    msg.className = 'small err'; msg.textContent = err.message;
+  }
+  bar.hidden = true;
+  $('openBtn').disabled = false;
+};
+</script>
+</body>
+</html>
